@@ -6,8 +6,10 @@ import dansplugins.wildpets.info.InfoSender;
 import dansplugins.wildpets.pet.list.PetListRepository;
 import dansplugins.wildpets.pet.Pet;
 import dansplugins.wildpets.config.ConfigService;
+import dansplugins.wildpets.config.EntityConfig;
 import dansplugins.wildpets.config.EntityConfigService;
 import dansplugins.wildpets.pet.record.PetRecordRepository;
+import dansplugins.wildpets.petcore.PetCoreAdapter;
 import dansplugins.wildpets.scheduler.Scheduler;
 import dansplugins.wildpets.helpers.ServerProvider;
 import dansplugins.wildpets.helpers.UUIDChecker;
@@ -23,6 +25,8 @@ import org.bukkit.event.Listener;
 import org.bukkit.event.player.PlayerInteractEntityEvent;
 import org.bukkit.inventory.ItemStack;
 import org.spigotmc.event.entity.EntityMountEvent;
+import preponderous.petcore.Access;
+import preponderous.petcore.Taming;
 
 import java.util.Random;
 import java.util.UUID;
@@ -71,7 +75,7 @@ public class InteractionHandler implements Listener {
             return;
         }
 
-        if (pet.isLocked() && !pet.getOwnerUUID().equals(player.getUniqueId()) && !pet.getAccessList().contains(player.getUniqueId())) {
+        if (!PetCoreAdapter.canInteract(pet, player.getUniqueId())) {
             player.sendMessage(ChatColor.RED + "You don't have access to this pet.");
             event.setCancelled(true);
         }
@@ -86,45 +90,39 @@ public class InteractionHandler implements Listener {
                 return;
             }
 
-            if (!(clickedEntity instanceof LivingEntity)) {
-                player.sendMessage(ChatColor.RED + "You can only tame living entities.");
-                ephemeralData.setPlayerAsNotTaming(player.getUniqueId());
-                return;
+            // pet-core runs the taming gate in Wild Pets' order: not tameable, already a pet,
+            // disabled, pet limit, items. Players are refused above without ending the session.
+            Taming.Request request = new Taming.Request();
+            request.tameable = clickedEntity instanceof LivingEntity;
+            request.alreadyPet = pet != null;
+            Material requiredMaterial = null;
+            int requiredAmount = 0;
+            ItemStack itemStack = null;
+            if (request.tameable && !request.alreadyPet) {
+                itemStack = player.getInventory().getItemInMainHand();
+                EntityConfig entityConfig = entityConfigService.acquireConfiguration(clickedEntity);
+                if (wildPets.isDebugEnabled() && entityConfig.getType().equalsIgnoreCase("default")) {
+                    player.sendMessage(ChatColor.BLUE + "[DEBUG] This entity doesn't have a configuration.");
+                }
+                request.enabled = entityConfig.isEnabled();
+                request.petCount = petListRepository.getPetList(player.getUniqueId()).getNumPets();
+                request.petLimit = configService.getInt("petLimit");
+                requiredMaterial = entityConfig.getRequiredTamingItem();
+                requiredAmount = entityConfig.getTamingItemAmount();
+                request.itemsRequired = requiredAmount;
+                request.itemsHeld = itemStack.getType() == requiredMaterial ? itemStack.getAmount() : 0;
+                if (wildPets.isDebugEnabled() && request.enabled) {
+                    System.out.println("[DEBUG] Number of pets: " + request.petCount);
+                    System.out.println("[DEBUG] Pet Limit: " + request.petLimit);
+                }
             }
 
-            if (pet != null) {
-                player.sendMessage(ChatColor.RED + "That entity is already a pet.");
-                ephemeralData.setPlayerAsNotTaming(player.getUniqueId());
-                return;
-            }
-
-            if (wildPets.isDebugEnabled() && entityConfigService.acquireConfiguration(clickedEntity).getType().equalsIgnoreCase("default")) {
-                player.sendMessage(ChatColor.BLUE + "[DEBUG] This entity doesn't have a configuration.");
-            }
-
-            if (!entityConfigService.acquireConfiguration(clickedEntity).isEnabled()) {
-                player.sendMessage(ChatColor.RED + "Taming has been disabled for this entity.");
-                return;
-            }
-
-            int numPets = petListRepository.getPetList(player.getUniqueId()).getNumPets();
-            int petLimit = configService.getInt("petLimit");
-            if (wildPets.isDebugEnabled()) {
-                System.out.println("[DEBUG] Number of pets: " + numPets);
-                System.out.println("[DEBUG] Pet Limit: " + petLimit);
-            }
-            if (numPets >= petLimit) {
-                player.sendMessage(ChatColor.RED + "You have reached your pet limit.");
-                ephemeralData.setPlayerAsNotTaming(player.getUniqueId());
-                return;
-            }
-
-            ItemStack itemStack = player.getInventory().getItemInMainHand();
-            Material requiredMaterial = entityConfigService.acquireConfiguration(clickedEntity).getRequiredTamingItem();
-            int requiredAmount = entityConfigService.acquireConfiguration(clickedEntity).getTamingItemAmount();
-            if (itemStack.getType() != requiredMaterial || itemStack.getAmount() < requiredAmount) {
-                player.sendMessage(ChatColor.RED + "You need to use " + requiredAmount + " " + requiredMaterial.name().toLowerCase() + " to tame this entity.");
-                ephemeralData.setPlayerAsNotTaming(player.getUniqueId());
+            Taming.Check check = Taming.check(request);
+            if (check != Taming.Check.OK) {
+                player.sendMessage(ChatColor.RED + PetCoreAdapter.tamingRefusal(check, requiredAmount, requiredMaterial));
+                if (Taming.endsSession(check)) {
+                    ephemeralData.setPlayerAsNotTaming(player.getUniqueId());
+                }
                 return;
             }
 
@@ -189,7 +187,7 @@ public class InteractionHandler implements Listener {
                 return;
             }
 
-            if (!pet.getOwnerUUID().equals(player.getUniqueId())) {
+            if (!PetCoreAdapter.canManage(pet, player.getUniqueId(), Access.Command.LOCK)) {
                 player.sendMessage(ChatColor.RED + "This is not your pet.");
                 ephemeralData.setPlayerAsNotLocking(player.getUniqueId());
                 return;
@@ -217,7 +215,7 @@ public class InteractionHandler implements Listener {
                 return;
             }
 
-            if (!pet.getOwnerUUID().equals(player.getUniqueId())) {
+            if (!PetCoreAdapter.canManage(pet, player.getUniqueId(), Access.Command.UNLOCK)) {
                 player.sendMessage(ChatColor.RED + "This is not your pet.");
                 ephemeralData.setPlayerAsNotUnlocking(player.getUniqueId());
                 return;
@@ -337,7 +335,7 @@ public class InteractionHandler implements Listener {
             return;
         }
 
-        if (!pet.getOwnerUUID().equals(player.getUniqueId()) && !pet.getAccessList().contains(player.getUniqueId())) {
+        if (!PetCoreAdapter.canInteract(pet, player.getUniqueId())) {
             event.setCancelled(true);
             player.sendMessage(ChatColor.RED + "You don't have access to this pet.");
             return;
@@ -355,11 +353,9 @@ public class InteractionHandler implements Listener {
     }
 
     private boolean rollDice(double chanceToSucceed) {
-        double chanceToFail = 1 - chanceToSucceed;
-        if (wildPets.isDebugEnabled()) { System.out.println("Rolling dice! Chance to fail: " + chanceToFail * 100 + "%"); }
-        Random random = new Random();
-        double generatedNumber = random.nextDouble();
-        if (wildPets.isDebugEnabled()) { System.out.println("Dice landed on " + generatedNumber * 100 + ". " + chanceToFail * 100 + " was required."); }
-        return generatedNumber > chanceToFail;
+        double roll = new Random().nextDouble();
+        boolean tamed = PetCoreAdapter.rollSucceeds(chanceToSucceed, roll);
+        if (wildPets.isDebugEnabled()) { System.out.println("Rolling dice! Chance to succeed: " + chanceToSucceed * 100 + "%. Rolled " + roll * 100 + ": " + (tamed ? "tamed." : "failed.")); }
+        return tamed;
     }
 }
