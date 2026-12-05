@@ -45,6 +45,13 @@
                         </goals>
                         <configuration>
                             <createDependencyReducedPom>false</createDependencyReducedPom>
+                            <relocations>
+                                <!-- Keep pet-core private to Wild Pets, so another plugin can ship its own version. -->
+                                <relocation>
+                                    <pattern>preponderous.petcore</pattern>
+                                    <shadedPattern>dansplugins.wildpets.lib.petcore</shadedPattern>
+                                </relocation>
+                            </relocations>
                         </configuration>
                     </execution>
                 </executions>
@@ -67,6 +74,10 @@
             <id>sonatype</id>
             <url>https://oss.sonatype.org/content/groups/public/</url>
         </repository>
+        <repository>
+            <id>jitpack.io</id>
+            <url>https://jitpack.io</url>
+        </repository>
     </repositories>
 
     <dependencies>
@@ -75,6 +86,12 @@
             <artifactId>spigot-api</artifactId>
             <version>1.17.1-R0.1-SNAPSHOT</version>
             <scope>provided</scope>
+        </dependency>
+        <dependency>
+            <!-- Shared pet rules (taming gate, access, transfer): https://github.com/Preponderous-Software/pet-core -->
+            <groupId>com.github.Preponderous-Software</groupId>
+            <artifactId>pet-core</artifactId>
+            <version>0.1.0</version>
         </dependency>
         <dependency>
             <groupId>junit</groupId>

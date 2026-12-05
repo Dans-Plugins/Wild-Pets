@@ -6,10 +6,12 @@ import dansplugins.wildpets.helpers.ServerProvider;
 import dansplugins.wildpets.pet.Pet;
 import dansplugins.wildpets.pet.list.PetListRepository;
 import dansplugins.wildpets.pet.record.PetRecordRepository;
+import dansplugins.wildpets.petcore.PetCoreAdapter;
 
 import org.bukkit.ChatColor;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
+import preponderous.petcore.Access;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -65,7 +67,7 @@ public class TradeCommand extends AbstractPluginCommand {
         // pets, but a trade is an irreversible ownership transfer, so re-verify explicitly
         // rather than relying solely on that invariant (mirrors the lock/unlock checks in
         // InteractionHandler).
-        if (!pet.getOwnerUUID().equals(player.getUniqueId())) {
+        if (!PetCoreAdapter.canManage(pet, player.getUniqueId(), Access.Command.TRANSFER)) {
             player.sendMessage(ChatColor.RED + "You don't own that pet.");
             ephemeralData.clearPetSelectionForPlayer(player.getUniqueId());
             return false;
@@ -79,7 +81,11 @@ public class TradeCommand extends AbstractPluginCommand {
             return false;
         }
 
-        if (targetPlayer.getUniqueId().equals(player.getUniqueId())) {
+        // pet-core checks the trade on a copy of the pet. The recipient's pet limit is left to
+        // transferPet below, which already enforces it with Wild Pets' petLimit.
+        Access.TransferResult check = PetCoreAdapter.checkTransfer(pet, player.getUniqueId(), targetPlayer.getUniqueId(),
+                0, Integer.MAX_VALUE);
+        if (check == Access.TransferResult.SAME_OWNER) {
             player.sendMessage(ChatColor.RED + "You cannot trade a pet to yourself.");
             return false;
         }
